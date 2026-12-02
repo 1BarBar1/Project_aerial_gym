@@ -224,7 +224,7 @@ class thin_asset_params(asset_state_params):
 
 
 class tree_asset_params(asset_state_params):
-    num_assets = 20
+    num_assets = 5
     scale = 1.0
 
     asset_folder = f"{AERIAL_GYM_DIRECTORY}/resources/models/environment_assets/trees"

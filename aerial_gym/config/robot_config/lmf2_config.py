@@ -22,7 +22,7 @@ class LMF2Cfg:
         min_init_state = [
             0.1,
             0.5,
-            0.3,
+            0.18,
             0,  # -np.pi / 6,
             0,  # -np.pi / 6,
             -np.pi / 6,
@@ -37,7 +37,7 @@ class LMF2Cfg:
         max_init_state = [
             0.1,
             0.5,
-            0.3,
+            0.45,
             0,  # np.pi / 6,
             0,  # np.pi / 6,
             np.pi / 6,

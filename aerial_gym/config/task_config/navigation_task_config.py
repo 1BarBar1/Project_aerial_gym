@@ -23,10 +23,10 @@ class task_config:
     )
     # user can set the above to true if they so desire
 
-    target_min_ratio = [0.9, 0.5, 0.1]  # target ratio w.r.t environment bounds in x,y,z
+    target_min_ratio = [0.5, 0.5, 0.1]  # target ratio w.r.t environment bounds in x,y,z
     target_max_ratio = [0.90, 0.5, 0.1]  # target ratio w.r.t environment bounds in x,y,z
     ground_ray_max_distance = 100.0
-    target_ground_clearance = 2.0
+    target_ground_clearance = 1.5
 
     reward_parameters = {
         "pos_reward_magnitude": 5.0,
@@ -48,7 +48,7 @@ class task_config:
         "yawrate_absolute_action_penalty_exponent": 2.0,
         "ray_cast_distance_penalty_magnitude": 0.1,
         "ray_cast_distance_penalty_exponent": 1.0,
-        "ground_height_reward_magnitude": 20.0,
+        "ground_height_reward_magnitude": 2.5,
         "ground_height_reward_exponent": 0.5,
         "collision_penalty": -100.0,
     }
@@ -93,31 +93,14 @@ class task_config:
     def action_transformation_function(action):
         clamped_action = torch.clamp(action, -1.0, 1.0)
         max_speed = 2.0  # [m/s]
+        max_vertical_speed = 1.5  # [m/s]
         max_yawrate = torch.pi / 3  # [rad/s]
-
-        # clamped_action[:, 0:3] = max_speed * clamped_action[:, 0:3]
-        # clamped_action[:, 3] = max_yawrate * clamped_action[:, 3]
-        # return clamped_action
-
-        max_inclination_angle = torch.pi / 4  # [rad]
-
-        clamped_action[:, 0] += 1.0
 
         processed_action = torch.zeros(
             (clamped_action.shape[0], 4), device=task_config.device, requires_grad=False
         )
-        processed_action[:, 0] = (
-            clamped_action[:, 0]
-            * torch.cos(max_inclination_angle * clamped_action[:, 1])
-            * max_speed
-            / 2.0
-        )
-        processed_action[:, 1] = 0
-        processed_action[:, 2] = (
-            clamped_action[:, 0]
-            * torch.sin(max_inclination_angle * clamped_action[:, 1])
-            * max_speed
-            / 2.0
-        )
+        processed_action[:, 0] = (clamped_action[:, 0] + 1.0) * max_speed / 2.0
+        processed_action[:, 1] = 0.0
+        processed_action[:, 2] = clamped_action[:, 1] * max_vertical_speed
         processed_action[:, 3] = clamped_action[:, 2] * max_yawrate
         return processed_action
