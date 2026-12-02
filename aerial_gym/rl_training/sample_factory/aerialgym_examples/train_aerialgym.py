@@ -130,7 +130,7 @@ def add_extra_params_func(parser):
         "--use_visual_lstm",
         default=False,
         type=str2bool,
-        help="Pass visual latent features (obs[:, 17:]) through an nn.LSTM before concatenating with the 17-dim drone state vector.",
+        help="Pass visual latent features (obs[:, 18:]) through an nn.LSTM before concatenating with the 18-dim drone state vector.",
     )
     p.add_argument(
         "--lstm_hidden_size",
@@ -218,6 +218,8 @@ env_configs = dict(
         rollout=16,
         learning_rate=1e-4,
         lr_schedule_kl_threshold=0.016,
+        lr_adaptive_max=3e-4,
+        lr_adaptive_min=1e-5,
         batch_size=16384,
         num_epochs=4,
         max_grad_norm=1.0,
@@ -244,6 +246,8 @@ env_configs = dict(
         rollout=32,
         learning_rate=1e-4,
         lr_schedule_kl_threshold=0.016,
+        lr_adaptive_max=3e-4,
+        lr_adaptive_min=1e-5,
         batch_size=2048,
         num_epochs=4,
         max_grad_norm=1.0,
@@ -266,6 +270,8 @@ env_configs = dict(
         rollout=32,
         learning_rate=1e-4,
         lr_schedule_kl_threshold=0.016,
+        lr_adaptive_max=3e-4,
+        lr_adaptive_min=1e-5,
         batch_size=1024,
         num_epochs=4,
         max_grad_norm=1.0,
@@ -288,6 +294,8 @@ env_configs = dict(
         rollout=32,
         learning_rate=1e-4,
         lr_schedule_kl_threshold=0.016,
+        lr_adaptive_max=3e-4,
+        lr_adaptive_min=1e-5,
         batch_size=1024,
         num_epochs=4,
         max_grad_norm=1.0,
@@ -370,12 +378,12 @@ def make_custom_encoder(cfg, obs_space):
     return CustomEncoder(cfg, obs_space)
 
 
-STATE_VEC_DIM = 17
+STATE_VEC_DIM = 18
 
 
 class VisualStateSplitEncoder(Encoder):
     """
-    Passes through the 17-dim proprioceptive state and detached visual latent vector
+    Passes through the 18-dim proprioceptive state (including camera pitch) and detached visual latent vector
     so the recurrent visual LSTM inside VisualLSTMCore processes only the visual latents.
     """
 
@@ -401,7 +409,7 @@ class VisualStateSplitEncoder(Encoder):
 class VisualLSTMCore(ModelCore):
     """
     Sample Factory ModelCore that applies an nn.LSTM strictly to the visual latent slice
-    and concatenates the LSTM output with the untouched 17-dim drone state vector.
+    and concatenates the LSTM output with the untouched 18-dim drone state vector.
     """
 
     def __init__(self, cfg, input_size):
