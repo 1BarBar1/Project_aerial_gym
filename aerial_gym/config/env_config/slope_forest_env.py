@@ -41,7 +41,7 @@ class ForestEnvSlopedCfg:
 
     class env_config:
         include_asset_type = {
-            "trees": True,
+            "trees": False,
             "objects": False,
             "bottom_wall": False,
             "top_wall": False,

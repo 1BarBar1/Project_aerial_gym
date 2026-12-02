@@ -52,11 +52,11 @@ class BaseDepthCameraConfig(BaseSensorConfig):
     )  # Will be [-1]U[0,1] if normalize_range is True, otherwise will be value set by user in place of -1.0
 
     # randomize placement of the sensor
-    randomize_placement = True
+    randomize_placement = False
     min_translation = [0.07, -0.06, 0.01]
     max_translation = [0.12, 0.03, 0.04]
-    min_euler_rotation_deg = [-5.0, -5.0, -5.0]
-    max_euler_rotation_deg = [5.0, 5.0, 5.0]
+    min_euler_rotation_deg = [0.0, 0.0, 0.0]
+    max_euler_rotation_deg = [0.0, 0.0, 0.0]
 
     # nominal position and orientation (only for Isaac Gym Camera Sensors)
     # If you choose to use Isaac Gym sensors, their position and orientation will NOT be randomized

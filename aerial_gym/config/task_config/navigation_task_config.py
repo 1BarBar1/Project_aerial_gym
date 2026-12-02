@@ -13,9 +13,9 @@ class task_config:
     use_warp = True
     headless = True
     device = "cuda:0"
-    observation_space_dim = 13 + 4 + 64  # root_state + action_dim _+ latent_dims
+    observation_space_dim = 13 + 4 + 1 + 64  # root_state + action_dim + camera_pitch + latent_dims
     privileged_observation_space_dim = 0
-    action_space_dim = 3
+    action_space_dim = 4  # vx, vz, yawrate, camera_pitch_rate
     episode_len_steps = 350  # real physics time for simulation is this value multiplied by sim.dt
 
     return_state_before_reset = (
@@ -24,9 +24,14 @@ class task_config:
     # user can set the above to true if they so desire
 
     target_min_ratio = [0.1, 0.1, 0.1]  # target ratio w.r.t environment bounds in x,y,z
-    target_max_ratio = [0.90, 0.9, 0.1]  # target ratio w.r.t environment bounds in x,y,z
+    target_max_ratio = [0.20, 0.2, 0.1]  # target ratio w.r.t environment bounds in x,y,z
     ground_ray_max_distance = 100.0
-    target_ground_clearance = 2.0
+    target_ground_clearance = 1.5
+    ground_height_tolerance = 0.5
+    camera_pitch_min_deg = -15.0  # negative = tilt up
+    camera_pitch_max_deg = 60.0   # positive = tilt down toward ground
+    camera_pitch_init_deg = 0.0
+    camera_pitch_max_rate_deg_per_step = 10.0
 
     reward_parameters = {
         "pos_reward_magnitude": 2.0,
@@ -48,8 +53,10 @@ class task_config:
         "yawrate_absolute_action_penalty_exponent": 2.0,
         "ray_cast_distance_penalty_magnitude": 0.1,
         "ray_cast_distance_penalty_exponent": 1.0,
-        "ground_height_reward_magnitude": 1.5,
+        "ground_height_reward_magnitude": 2.5,
         "ground_height_reward_exponent": 0.5,
+        "ground_height_out_of_bounds_penalty_base": 0.1,
+        "ground_height_out_of_bounds_penalty_slope": 0.1,
         "goal_reached_bonus": 600.0,
         "collision_penalty": -100.0,
     }
@@ -64,14 +71,14 @@ class task_config:
         model_folder = AERIAL_GYM_DIRECTORY
         image_res = (270, 480)
         interpolation_mode = "nearest"
-        return_sampled_latent = True
+        return_sampled_latent = False
 
     class curriculum:
-        min_level = 15
-        max_level = 50
+        min_level = 0
+        max_level = 6
         check_after_log_instances = 2048
         increase_step = 2
-        decrease_step = 1
+        decrease_step = 2
         success_rate_for_increase = 0.7
         success_rate_for_decrease = 0.6
 
@@ -94,31 +101,14 @@ class task_config:
     def action_transformation_function(action):
         clamped_action = torch.clamp(action, -1.0, 1.0)
         max_speed = 2.0  # [m/s]
+        max_vertical_speed = 1.5  # [m/s]
         max_yawrate = torch.pi / 3  # [rad/s]
-
-        # clamped_action[:, 0:3] = max_speed * clamped_action[:, 0:3]
-        # clamped_action[:, 3] = max_yawrate * clamped_action[:, 3]
-        # return clamped_action
-
-        max_inclination_angle = torch.pi / 4  # [rad]
-
-        clamped_action[:, 0] += 1.0
 
         processed_action = torch.zeros(
             (clamped_action.shape[0], 4), device=task_config.device, requires_grad=False
         )
-        processed_action[:, 0] = (
-            clamped_action[:, 0]
-            * torch.cos(max_inclination_angle * clamped_action[:, 1])
-            * max_speed
-            / 2.0
-        )
-        processed_action[:, 1] = 0
-        processed_action[:, 2] = (
-            clamped_action[:, 0]
-            * torch.sin(max_inclination_angle * clamped_action[:, 1])
-            * max_speed
-            / 2.0
-        )
+        processed_action[:, 0] = (clamped_action[:, 0] + 1.0) * max_speed / 2.0
+        processed_action[:, 1] = 0.0
+        processed_action[:, 2] = clamped_action[:, 1] * max_vertical_speed
         processed_action[:, 3] = clamped_action[:, 2] * max_yawrate
         return processed_action

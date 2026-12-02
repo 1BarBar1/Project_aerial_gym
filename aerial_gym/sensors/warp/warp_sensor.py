@@ -125,6 +125,7 @@ class WarpSensor(BaseSensor):
             mean_euler_rotation[..., 1],
             mean_euler_rotation[..., 2],
         )
+        self.default_local_orientation = self.sensor_local_orientation.clone()
         self.sensor_position = torch.zeros(
             (self.num_envs, self.num_sensors, 3),
             device=self.device,
@@ -167,9 +168,28 @@ class WarpSensor(BaseSensor):
                 local_euler_rotation[..., 2],
             )
         else:
-            # Do nothing
-            pass
+            self.sensor_local_orientation[env_ids] = self.default_local_orientation[env_ids]
         return
+
+    def set_default_local_pitch(self, pitch_rad: float):
+        pitch = torch.full(
+            (self.num_envs, self.num_sensors),
+            float(pitch_rad),
+            device=self.device,
+            dtype=self.sensor_local_orientation.dtype,
+        )
+        zeros = torch.zeros_like(pitch)
+        self.default_local_orientation[:] = quat_from_euler_xyz(zeros, pitch, zeros)
+
+    def set_local_pitch(self, pitch_rad: torch.Tensor, env_ids=None):
+        if env_ids is None:
+            pitch = pitch_rad.view(self.num_envs, 1).expand(-1, self.num_sensors)
+            zeros = torch.zeros_like(pitch)
+            self.sensor_local_orientation[:] = quat_from_euler_xyz(zeros, pitch, zeros)
+        else:
+            pitch = pitch_rad[env_ids].view(-1, 1).expand(-1, self.num_sensors)
+            zeros = torch.zeros_like(pitch)
+            self.sensor_local_orientation[env_ids] = quat_from_euler_xyz(zeros, pitch, zeros)
 
     def initialize_sensor(self):
         self.sensor.capture()
