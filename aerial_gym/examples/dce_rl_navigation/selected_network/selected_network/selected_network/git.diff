@@ -1,0 +1,500 @@
+diff --git a/aerial_gym/config/asset_config/env_object_config.py b/aerial_gym/config/asset_config/env_object_config.py
+index 269c752..9741c96 100644
+--- a/aerial_gym/config/asset_config/env_object_config.py
++++ b/aerial_gym/config/asset_config/env_object_config.py
+@@ -224,7 +224,7 @@ class thin_asset_params(asset_state_params):
+ 
+ 
+ class tree_asset_params(asset_state_params):
+-    num_assets = 20
++    num_assets = 5
+     scale = 1.0
+ 
+     asset_folder = f"{AERIAL_GYM_DIRECTORY}/resources/models/environment_assets/trees"
+diff --git a/aerial_gym/config/env_config/slope_forest_env.py b/aerial_gym/config/env_config/slope_forest_env.py
+index 3354f06..9485088 100644
+--- a/aerial_gym/config/env_config/slope_forest_env.py
++++ b/aerial_gym/config/env_config/slope_forest_env.py
+@@ -43,13 +43,13 @@ class ForestEnvSlopedCfg:
+         include_asset_type = {
+             "trees": True,
+             "objects": False,
+-            "bottom_wall": True,
++            "bottom_wall": False,
+             "top_wall": False,
+             "left_wall": False,
+             "right_wall": False,
+             "front_wall": False,
+             "back_wall": False,
+-            "terrain": False,
++            "terrain": True,
+         }
+ 
+         asset_type_to_dict_map = {
+diff --git a/aerial_gym/config/task_config/navigation_task_config.py b/aerial_gym/config/task_config/navigation_task_config.py
+index 1134fe1..9010d1f 100644
+--- a/aerial_gym/config/task_config/navigation_task_config.py
++++ b/aerial_gym/config/task_config/navigation_task_config.py
+@@ -23,10 +23,10 @@ class task_config:
+     )
+     # user can set the above to true if they so desire
+ 
+-    target_min_ratio = [0.9, 0.5, 0.1]  # target ratio w.r.t environment bounds in x,y,z
+-    target_max_ratio = [0.90, 0.5, 0.1]  # target ratio w.r.t environment bounds in x,y,z
++    target_min_ratio = [0.1, 0.1, 0.1]  # target ratio w.r.t environment bounds in x,y,z
++    target_max_ratio = [0.20, 0.2, 0.1]  # target ratio w.r.t environment bounds in x,y,z
+     ground_ray_max_distance = 100.0
+-    target_ground_clearance = 2.0
++    target_ground_clearance = 1.5
+ 
+     reward_parameters = {
+         "pos_reward_magnitude": 5.0,
+@@ -48,7 +48,7 @@ class task_config:
+         "yawrate_absolute_action_penalty_exponent": 2.0,
+         "ray_cast_distance_penalty_magnitude": 0.1,
+         "ray_cast_distance_penalty_exponent": 1.0,
+-        "ground_height_reward_magnitude": 20.0,
++        "ground_height_reward_magnitude": 0.5,
+         "ground_height_reward_exponent": 0.5,
+         "collision_penalty": -100.0,
+     }
+diff --git a/aerial_gym/task/navigation_task/navigation_task.py b/aerial_gym/task/navigation_task/navigation_task.py
+index cd5d0a4..7aa3d0f 100644
+--- a/aerial_gym/task/navigation_task/navigation_task.py
++++ b/aerial_gym/task/navigation_task/navigation_task.py
+@@ -190,6 +190,16 @@ class NavigationTask(BaseTask):
+         self.obs_dict["ground_height"] = self.ground_height
+         self.obs_dict["ground_clearance"] = self.ground_clearance
+ 
++        self.reward_component_names = (
++            "Pos Reward",
++            "Close Goal Reward",
++            "Getting Closer",
++            "Dist From Goal",
++            "Ground Height",
++            "Action Diff Pen",
++            "Abs Action Pen",
++            "Collision Pen",
++        )
+         self.episode_clearance_sum = torch.zeros(
+             self.sim_env.num_envs, device=self.device, requires_grad=False
+         )
+@@ -199,15 +209,42 @@ class NavigationTask(BaseTask):
+         self.episode_reward_sum = torch.zeros(
+             self.sim_env.num_envs, device=self.device, requires_grad=False
+         )
++        self.episode_steps = torch.zeros(
++            self.sim_env.num_envs, device=self.device, requires_grad=False
++        )
++        self.episode_speed_sum = torch.zeros(
++            self.sim_env.num_envs, device=self.device, requires_grad=False
++        )
++        self.episode_reward_components_sum = torch.zeros(
++            (self.sim_env.num_envs, len(self.reward_component_names)),
++            device=self.device,
++            requires_grad=False,
++        )
++        self.last_reward_components = torch.zeros_like(self.episode_reward_components_sum)
+         self.total_episodes_completed = 0
+         self.plot_rolling_window = 100  # Matches Sample Factory stats_avg=100
+         self.recent_episode_clearances = deque(maxlen=self.plot_rolling_window)
+         self.recent_episode_rewards = deque(maxlen=self.plot_rolling_window)
++        self.recent_episode_lengths = deque(maxlen=self.plot_rolling_window)
+         self.recent_episode_successes = deque(maxlen=self.plot_rolling_window)
++        self.recent_episode_crashes = deque(maxlen=self.plot_rolling_window)
++        self.recent_episode_timeouts = deque(maxlen=self.plot_rolling_window)
++        self.recent_episode_final_dists = deque(maxlen=self.plot_rolling_window)
++        self.recent_episode_speeds = deque(maxlen=self.plot_rolling_window)
++        self.recent_episode_reward_components = deque(maxlen=self.plot_rolling_window)
+         self.plot_episodes_x = []
+         self.plot_clearance_y = []
++        self.plot_clearance_std_y = []
+         self.plot_reward_y = []
++        self.plot_reward_std_y = []
++        self.plot_length_y = []
+         self.plot_success_rate_y = []
++        self.plot_crash_rate_y = []
++        self.plot_timeout_rate_y = []
++        self.plot_final_dist_y = []
++        self.plot_speed_y = []
++        self.plot_curriculum_y = []
++        self.plot_reward_components_y = {name: [] for name in self.reward_component_names}
+         self.last_plot_save_time = 0.0
+         self.clearance_plot_path = os.path.join(
+             os.getcwd(), "avg_ground_clearance_training.png"
+@@ -291,9 +328,19 @@ class NavigationTask(BaseTask):
+             max=self.obs_dict["env_bounds_max"][env_ids, :2],
+             ratio=target_ratio[env_ids, :2],
+         )
++        robot_pos = self.obs_dict["robot_position"][env_ids]
++        robot_veh_ori = self.obs_dict["robot_vehicle_orientation"][env_ids]
++        target_vec_world = torch.zeros_like(robot_pos)
++        target_vec_world[:, :2] = self.target_position[env_ids] - robot_pos[:, :2]
++        init_pos_error = quat_rotate_inverse(robot_veh_ori, target_vec_world)
++        self.pos_error_vehicle_frame[env_ids] = init_pos_error
++        self.pos_error_vehicle_frame_prev[env_ids] = init_pos_error
+         self.episode_clearance_sum[env_ids] = 0.0
+         self.episode_clearance_steps[env_ids] = 0.0
+         self.episode_reward_sum[env_ids] = 0.0
++        self.episode_steps[env_ids] = 0.0
++        self.episode_speed_sum[env_ids] = 0.0
++        self.episode_reward_components_sum[env_ids] = 0.0
+         # logger.warning(f"reset envs: {env_ids}")
+         return
+ 
+@@ -469,31 +516,54 @@ class NavigationTask(BaseTask):
+             self.episode_clearance_steps.dtype
+         )
+         self.episode_reward_sum += self.rewards
++        self.episode_steps += 1.0
++        self.episode_speed_sum += self.obs_dict["robot_body_linvel"][:, 0]
++        self.episode_reward_components_sum += self.last_reward_components
+         ep_avg_clearance = torch.where(
+             self.episode_clearance_steps > 0,
+             self.episode_clearance_sum / self.episode_clearance_steps.clamp(min=1.0),
+             self.ground_clearance,
+         )
++        ep_avg_speed = self.episode_speed_sum / self.episode_steps.clamp(min=1.0)
+         self.infos["ground_clearance"] = self.ground_clearance.clone()
+         self.infos["ep_avg_ground_clearance"] = ep_avg_clearance.clone()
+ 
++        self.logging_sanity_check(self.infos)
++        self.check_and_update_curriculum_level(
++            self.infos["successes"], self.infos["crashes"], self.infos["timeouts"]
++        )
++
+         done_mask = (self.terminations > 0) | (self.truncations > 0)
+         if torch.any(done_mask):
+             finished_clearances = ep_avg_clearance[done_mask].detach().cpu().tolist()
+             finished_rewards = self.episode_reward_sum[done_mask].detach().cpu().tolist()
++            finished_lengths = self.episode_steps[done_mask].detach().cpu().tolist()
+             finished_successes = (
+                 (successes[done_mask] > 0).to(torch.float32).detach().cpu().tolist()
+             )
++            finished_crashes = (
++                (self.terminations[done_mask] > 0).to(torch.float32).detach().cpu().tolist()
++            )
++            finished_timeouts = (
++                (timeouts[done_mask] > 0).to(torch.float32).detach().cpu().tolist()
++            )
++            finished_dists = dist_to_goal[done_mask].detach().cpu().tolist()
++            finished_speeds = ep_avg_speed[done_mask].detach().cpu().tolist()
++            finished_components = (
++                self.episode_reward_components_sum[done_mask].detach().cpu().tolist()
++            )
+             self.recent_episode_clearances.extend(finished_clearances)
+             self.recent_episode_rewards.extend(finished_rewards)
++            self.recent_episode_lengths.extend(finished_lengths)
+             self.recent_episode_successes.extend(finished_successes)
++            self.recent_episode_crashes.extend(finished_crashes)
++            self.recent_episode_timeouts.extend(finished_timeouts)
++            self.recent_episode_final_dists.extend(finished_dists)
++            self.recent_episode_speeds.extend(finished_speeds)
++            self.recent_episode_reward_components.extend(finished_components)
+             self.total_episodes_completed += len(finished_clearances)
+             self.update_and_save_clearance_plot()
+ 
+-        self.logging_sanity_check(self.infos)
+-        self.check_and_update_curriculum_level(
+-            self.infos["successes"], self.infos["crashes"], self.infos["timeouts"]
+-        )
+         # rendering happens at the post-reward calculation step since the newer measurement is required to be
+         # sent to the RL algorithm as an observation and it helps if the camera image is updated then
+         reset_envs = self.sim_env.post_reward_calculation_step()
+@@ -571,7 +641,7 @@ class NavigationTask(BaseTask):
+             robot_vehicle_orientation, target_vector_world
+         )
+         self.update_ground_measurement()
+-        return compute_reward(
++        reward, crashes, reward_components = compute_reward(
+             self.pos_error_vehicle_frame,
+             self.pos_error_vehicle_frame_prev,
+             obs_dict["crashes"],
+@@ -585,6 +655,8 @@ class NavigationTask(BaseTask):
+             self.ground_height_reward_magnitude,
+             self.ground_height_reward_exponent,
+         )
++        self.last_reward_components[:] = reward_components
++        return reward, crashes
+ 
+     def update_ground_measurement(self):
+         """Cast a vertical ray from each robot and update ground measurements."""
+@@ -610,7 +682,7 @@ class NavigationTask(BaseTask):
+         )
+ 
+     def update_and_save_clearance_plot(self):
+-        """Record rolling mean episode clearance, reward, and success rate and atomically save the training plot."""
++        """Record rolling RL training metrics and atomically save the 8-panel training dashboard."""
+         now = time.time()
+         if self.last_plot_save_time != 0.0 and (now - self.last_plot_save_time) < 2.0:
+             return
+@@ -618,63 +690,177 @@ class NavigationTask(BaseTask):
+             return
+ 
+         mean_clearance = float(np.mean(self.recent_episode_clearances))
++        std_clearance = float(np.std(self.recent_episode_clearances))
+         mean_reward = float(np.mean(self.recent_episode_rewards))
++        std_reward = float(np.std(self.recent_episode_rewards))
+         mean_success_rate = 100.0 * float(np.mean(self.recent_episode_successes))
++        mean_crash_rate = 100.0 * float(np.mean(self.recent_episode_crashes))
++        mean_timeout_rate = 100.0 * float(np.mean(self.recent_episode_timeouts))
++        mean_length = float(np.mean(self.recent_episode_lengths))
++        mean_final_dist = float(np.mean(self.recent_episode_final_dists))
++        mean_speed = float(np.mean(self.recent_episode_speeds))
++        mean_components = np.mean(np.array(self.recent_episode_reward_components), axis=0)
+ 
+         self.plot_episodes_x.append(self.total_episodes_completed)
+         self.plot_clearance_y.append(mean_clearance)
++        self.plot_clearance_std_y.append(std_clearance)
+         self.plot_reward_y.append(mean_reward)
++        self.plot_reward_std_y.append(std_reward)
+         self.plot_success_rate_y.append(mean_success_rate)
+-
+-        fig, axes = plt.subplots(3, 1, figsize=(8, 10.5), sharex=True)
+-
+-        # 1. Average Height Above Ground
+-        axes[0].plot(
+-            self.plot_episodes_x,
+-            self.plot_clearance_y,
++        self.plot_crash_rate_y.append(mean_crash_rate)
++        self.plot_timeout_rate_y.append(mean_timeout_rate)
++        self.plot_length_y.append(mean_length)
++        self.plot_final_dist_y.append(mean_final_dist)
++        self.plot_speed_y.append(mean_speed)
++        self.plot_curriculum_y.append(float(self.curriculum_level))
++        for idx, name in enumerate(self.reward_component_names):
++            self.plot_reward_components_y[name].append(float(mean_components[idx]))
++
++        x = np.array(self.plot_episodes_x)
++        fig, axes = plt.subplots(4, 2, figsize=(15, 16), sharex=True)
++
++        # (0, 0) Average Episode Reward +/- 1 std
++        rew_mean = np.array(self.plot_reward_y)
++        rew_std = np.array(self.plot_reward_std_y)
++        axes[0, 0].plot(
++            x,
++            rew_mean,
++            color="tab:green",
++            linewidth=1.8,
++            label=f"Avg Episode Reward (last {self.plot_rolling_window} eps)",
++        )
++        axes[0, 0].fill_between(x, rew_mean - rew_std, rew_mean + rew_std, color="tab:green", alpha=0.15)
++        axes[0, 0].axhline(0.0, color="gray", linestyle=":", linewidth=1.0)
++        axes[0, 0].set_ylabel("Episode Reward")
++        axes[0, 0].set_title("Average Episode Reward (±1 std)")
++        axes[0, 0].grid(True, alpha=0.3)
++        axes[0, 0].legend(loc="best", fontsize=8)
++
++        # (0, 1) Independent Reward Components across Episodes
++        comp_colors = [
++            "tab:blue",
++            "tab:cyan",
++            "tab:green",
++            "tab:olive",
++            "tab:purple",
++            "tab:orange",
++            "tab:pink",
++            "tab:red",
++        ]
++        for name, color in zip(self.reward_component_names, comp_colors):
++            axes[0, 1].plot(
++                x,
++                self.plot_reward_components_y[name],
++                color=color,
++                linewidth=1.5,
++                label=name,
++            )
++        axes[0, 1].axhline(0.0, color="gray", linestyle="--", linewidth=1.0)
++        axes[0, 1].set_ylabel("Episode Component Sum")
++        axes[0, 1].set_title(f"Independent Rewards per Episode (last {self.plot_rolling_window} eps)")
++        axes[0, 1].grid(True, alpha=0.3)
++        axes[0, 1].legend(loc="best", ncol=2, fontsize=8)
++
++        # (1, 0) Episode Outcomes: Success / Crash / Timeout (%)
++        axes[1, 0].plot(x, self.plot_success_rate_y, color="tab:green", linewidth=1.8, label="Success %")
++        axes[1, 0].plot(x, self.plot_crash_rate_y, color="tab:red", linewidth=1.8, label="Crash %")
++        axes[1, 0].plot(x, self.plot_timeout_rate_y, color="tab:orange", linewidth=1.8, label="Timeout %")
++        axes[1, 0].set_ylim(-5.0, 105.0)
++        axes[1, 0].set_ylabel("Outcome Rate (%)")
++        axes[1, 0].set_title(f"Episode Outcomes (last {self.plot_rolling_window} eps)")
++        axes[1, 0].grid(True, alpha=0.3)
++        axes[1, 0].legend(loc="best", fontsize=8)
++
++        # (1, 1) Average Episode Length (steps)
++        axes[1, 1].plot(
++            x,
++            self.plot_length_y,
++            color="tab:cyan",
++            linewidth=1.8,
++            label=f"Avg Length (last {self.plot_rolling_window} eps)",
++        )
++        axes[1, 1].axhline(
++            self.task_config.episode_len_steps,
++            color="gray",
++            linestyle="--",
++            linewidth=1.2,
++            label=f"Max Horizon ({self.task_config.episode_len_steps} steps)",
++        )
++        axes[1, 1].set_ylabel("Episode Length (steps)")
++        axes[1, 1].set_title("Average Episode Length")
++        axes[1, 1].grid(True, alpha=0.3)
++        axes[1, 1].legend(loc="best", fontsize=8)
++
++        # (2, 0) Average Height Above Ground +/- 1 std
++        clr_mean = np.array(self.plot_clearance_y)
++        clr_std = np.array(self.plot_clearance_std_y)
++        axes[2, 0].plot(
++            x,
++            clr_mean,
+             color="tab:blue",
+             linewidth=1.8,
+             label=f"Avg Ground Clearance (last {self.plot_rolling_window} eps)",
+         )
+-        axes[0].axhline(
++        axes[2, 0].fill_between(x, clr_mean - clr_std, clr_mean + clr_std, color="tab:blue", alpha=0.15)
++        axes[2, 0].axhline(
+             self.target_ground_clearance,
+             color="tab:orange",
+             linestyle="--",
+             linewidth=1.2,
+             label=f"Target ({self.target_ground_clearance:.2f} m)",
+         )
+-        axes[0].set_ylabel("Avg Height Above Ground (m)")
+-        axes[0].set_title("Average Height Above Ground During Training")
+-        axes[0].grid(True, alpha=0.3)
+-        axes[0].legend()
++        axes[2, 0].set_ylabel("Avg Height Above Ground (m)")
++        axes[2, 0].set_title("Average Height Above Ground (±1 std)")
++        axes[2, 0].grid(True, alpha=0.3)
++        axes[2, 0].legend(loc="best", fontsize=8)
+ 
+-        # 2. Average Episode Reward
+-        axes[1].plot(
+-            self.plot_episodes_x,
+-            self.plot_reward_y,
+-            color="tab:green",
++        # (2, 1) Average Final Distance to Goal (m)
++        axes[2, 1].plot(
++            x,
++            self.plot_final_dist_y,
++            color="tab:brown",
+             linewidth=1.8,
+-            label=f"Avg Episode Reward (last {self.plot_rolling_window} eps)",
++            label=f"Avg Final Dist to Goal (last {self.plot_rolling_window} eps)",
+         )
+-        axes[1].set_ylabel("Avg Episode Reward")
+-        axes[1].set_title("Average Episode Reward During Training")
+-        axes[1].grid(True, alpha=0.3)
+-        axes[1].legend()
+-
+-        # 3. Average Success Rate
+-        axes[2].plot(
+-            self.plot_episodes_x,
+-            self.plot_success_rate_y,
+-            color="tab:purple",
++        axes[2, 1].axhline(
++            1.0,
++            color="tab:green",
++            linestyle="--",
++            linewidth=1.2,
++            label="Goal Threshold (1.0 m)",
++        )
++        axes[2, 1].set_ylabel("Final Distance to Goal (m)")
++        axes[2, 1].set_title("Average Distance to Goal at Episode End")
++        axes[2, 1].grid(True, alpha=0.3)
++        axes[2, 1].legend(loc="best", fontsize=8)
++
++        # (3, 0) Average Forward Speed (m/s)
++        axes[3, 0].plot(
++            x,
++            self.plot_speed_y,
++            color="navy",
+             linewidth=1.8,
+-            label=f"Avg Success Rate % (last {self.plot_rolling_window} eps)",
++            label=f"Avg Forward Speed (last {self.plot_rolling_window} eps)",
++        )
++        axes[3, 0].set_xlabel("Number of Episodes")
++        axes[3, 0].set_ylabel("Body X Speed (m/s)")
++        axes[3, 0].set_title("Average Forward Speed")
++        axes[3, 0].grid(True, alpha=0.3)
++        axes[3, 0].legend(loc="best", fontsize=8)
++
++        # (3, 1) Curriculum Level
++        axes[3, 1].plot(
++            x,
++            self.plot_curriculum_y,
++            color="darkorange",
++            linewidth=1.8,
++            label="Curriculum Level (# Obstacles)",
+         )
+-        axes[2].set_ylim(-5.0, 105.0)
+-        axes[2].set_xlabel("Number of Episodes")
+-        axes[2].set_ylabel("Success Rate (%)")
+-        axes[2].set_title("Average Success Rate During Training")
+-        axes[2].grid(True, alpha=0.3)
+-        axes[2].legend()
++        axes[3, 1].set_xlabel("Number of Episodes")
++        axes[3, 1].set_ylabel("Curriculum Level")
++        axes[3, 1].set_title("Curriculum Level Progression")
++        axes[3, 1].grid(True, alpha=0.3)
++        axes[3, 1].legend(loc="best", fontsize=8)
+ 
+         fig.tight_layout()
+ 
+@@ -716,7 +902,7 @@ def compute_reward(
+     ground_height_reward_magnitude,
+     ground_height_reward_exponent,
+ ):
+-    # type: (Tensor, Tensor, Tensor, Tensor, Tensor, float, Dict[str, Tensor], Tensor, Tensor, float, float, float) -> Tuple[Tensor, Tensor]
++    # type: (Tensor, Tensor, Tensor, Tensor, Tensor, float, Dict[str, Tensor], Tensor, Tensor, float, float, float) -> Tuple[Tensor, Tensor, Tensor]
+     MULTIPLICATION_FACTOR_REWARD = 1.0 + (2.0) * curriculum_progress_fraction
+     dist = torch.norm(pos_error[:, :2], dim=1)
+     prev_dist_to_goal = torch.norm(prev_pos_error[:, :2], dim=1)
+@@ -785,6 +971,7 @@ def compute_reward(
+             + very_close_to_goal_reward
+             + getting_closer_reward
+             + distance_from_goal_reward
++
+         )
+         + total_action_penalty
+         + ground_height_reward
+@@ -795,4 +982,38 @@ def compute_reward(
+         parameter_dict["collision_penalty"] * torch.ones_like(reward),
+         reward,
+     )
+-    return reward, crashes
++
++    zeros = torch.zeros_like(dist)
++    crash_mask = crashes > 0
++    pos_term = torch.where(crash_mask, zeros, MULTIPLICATION_FACTOR_REWARD * pos_reward)
++    very_close_term = torch.where(
++        crash_mask, zeros, MULTIPLICATION_FACTOR_REWARD * very_close_to_goal_reward
++    )
++    getting_closer_term = torch.where(
++        crash_mask, zeros, MULTIPLICATION_FACTOR_REWARD * getting_closer_reward
++    )
++    dist_from_goal_term = torch.where(
++        crash_mask, zeros, MULTIPLICATION_FACTOR_REWARD * distance_from_goal_reward
++    )
++    ground_height_term = torch.where(crash_mask, zeros, ground_height_reward)
++    action_diff_term = torch.where(crash_mask, zeros, action_diff_penalty)
++    abs_action_term = torch.where(crash_mask, zeros, absolute_action_penalty)
++    collision_term = torch.where(
++        crash_mask,
++        parameter_dict["collision_penalty"] * torch.ones_like(dist),
++        zeros,
++    )
++    reward_components = torch.stack(
++        [
++            pos_term,
++            very_close_term,
++            getting_closer_term,
++            dist_from_goal_term,
++            ground_height_term,
++            action_diff_term,
++            abs_action_term,
++            collision_term,
++        ],
++        dim=1,
++    )
++    return reward, crashes, reward_components
